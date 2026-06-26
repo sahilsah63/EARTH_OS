@@ -1,0 +1,84 @@
+{
+  "theme": "DARK",
+  "archetype": "4 (Swiss & High-Contrast) - Tactical/Mission Control Variant",
+  "design_philosophy": "Planetary Command Center. Ruthless focus on real-time monitoring and immediate action. Dense data representation. No soft shadows, no glassmorphism, no generic purple gradients. Pure, raw, tactical data visualization.",
+  "colors": {
+    "background": "#05050A",
+    "surface": "#0F1115",
+    "surface_hover": "#1A1D24",
+    "border": "#222631",
+    "border_focus": "#2979FF",
+    "primary": "#2979FF",
+    "text": {
+      "primary": "#F8F9FA",
+      "secondary": "#8B949E",
+      "muted": "#484F58",
+      "inverse": "#05050A"
+    },
+    "status": {
+      "critical": "#FF3333",
+      "warning": "#FFAB00",
+      "stable": "#00E676",
+      "ai_insight": "#B388FF"
+    }
+  },
+  "typography": {
+    "fonts": {
+      "heading": "Chivo, sans-serif",
+      "body": "IBM Plex Sans, sans-serif",
+      "data_and_mono": "IBM Plex Mono, monospace"
+    },
+    "rules": {
+      "h1": "text-4xl sm:text-5xl font-black tracking-tighter uppercase",
+      "h2": "text-2xl sm:text-3xl font-bold tracking-tight",
+      "h3": "text-lg sm:text-xl font-semibold tracking-tight",
+      "body": "text-sm sm:text-base leading-relaxed text-[#8B949E]",
+      "data_label": "text-xs font-mono uppercase tracking-[0.2em] text-[#484F58]",
+      "data_value": "text-2xl font-mono font-medium text-[#F8F9FA]"
+    }
+  },
+  "spacing_and_layout": {
+    "grid_system": "MODE B: THE CONTROL ROOM GRID. Base grid: grid-cols-1 md:grid-cols-3 lg:grid-cols-4. Tight gaps (gap-4). Every pixel utilized.",
+    "padding": "Dense internal padding for widgets: p-4 or p-6. No generous whitespace, maximize data density.",
+    "borders_and_radius": "Sharp edges. Use rounded-none or max rounded-sm (2px). The skeleton of the grid should be visible using 1px borders (border-[#222631])."
+  },
+  "components": {
+    "cards_and_widgets": "Avoid standard fluffy cards. Use pure rectangular divs: <div className=\"border border-[#222631] bg-[#0F1115] p-4 flex flex-col gap-2\">. No shadows.",
+    "navigation_sidebar": "Dense vertical list. Active item marked with a solid 2px left border using the primary color (#2979FF) and a slightly lighter surface background.",
+    "buttons": {
+      "primary": "bg-[#2979FF] text-white rounded-none px-4 py-2 font-mono text-sm uppercase tracking-wide hover:bg-blue-600 transition-colors",
+      "outline": "border border-[#222631] text-[#F8F9FA] rounded-none px-4 py-2 font-mono text-sm hover:bg-[#1A1D24] transition-colors",
+      "danger": "bg-transparent border border-[#FF3333] text-[#FF3333] rounded-none px-4 py-2 font-mono text-sm hover:bg-[#FF3333]/10"
+    },
+    "status_indicators": "Use traffic-light logic. A 2px solid border or a small 6px pulsing dot (Green/Amber/Red) next to the metric. Do not fill entire backgrounds with red/green unless catastrophic failure.",
+    "forms": "Use Shadcn components but strip default styling. Inputs should be flat, border-[#222631], bg-[#05050A], rounded-none. Focus state: ring-1 ring-[#2979FF].",
+    "globe_container": "The CesiumJS container must be full-bleed or occupy a massive prominent bento grid cell (e.g., col-span-2 row-span-2 or col-span-3 row-span-3) with a strict 1px border. No vignette overlays."
+  },
+  "icons": {
+    "library": "@phosphor-icons/react",
+    "installation": "yarn add @phosphor-icons/react",
+    "style": "Use 'regular' or 'fill' depending on active state. Icons should be functional, not decorative. Size usually 16px or 20px."
+  },
+  "motion": {
+    "animations": "Minimalist. Avoid bouncy/springy animations. Use sharp, fast transitions (duration-150 ease-out).",
+    "data_updates": "When data flashes/updates, use a subtle background flash of the status color (e.g., bg-[#FFAB00]/20 fading to transparent) to draw attention."
+  },
+  "testing": {
+    "data_testid_rule": "CRITICAL: All interactive and key informational elements MUST include a `data-testid` attribute. Convention: kebab-case, role-based. Examples: `data-testid=\"nav-crisis-os-link\"`, `data-testid=\"submit-report-button\"`, `data-testid=\"widget-earthquake-alert\"`."
+  },
+  "image_urls": {
+    "login_background": {
+      "url": "https://images.unsplash.com/photo-1652145595413-0a79398e5888?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDk1NzZ8MHwxfHNlYXJjaHwyfHxtaXNzaW9uJTIwY29udHJvbCUyMGRhc2hib2FyZHxlbnwwfHx8fDE3ODI1MDcyMTR8MA&ixlib=rb-4.1.0&q=85",
+      "description": "Room with many screens and monitors, suitable for Gov Portal or Login background with a heavy black/blue gradient overlay (e.g. bg-black/80)."
+    }
+  },
+  "instructions_to_main_agent": [
+    "INSTALL FONTS: Import 'Chivo', 'IBM Plex Sans', and 'IBM Plex Mono' from Google Fonts in index.html or global CSS.",
+    "UI SETUP: This is a mission-control app, not a consumer SaaS. Everything must feel like terminal software. Use dense spacing (gap-4, p-4) and sharp corners (rounded-none).",
+    "GLOBE INTEGRATION: The 3D CesiumJS globe is the centerpiece. Ensure it does not have a white background while loading; set the canvas wrapper to bg-[#05050A].",
+    "DATA RENDERING: Use 'Traffic Light' colors strictly for status (Red=Crisis, Amber=Warning, Green=Stable). Do not use these colors for branding.",
+    "LAYOUT: Build a fixed sidebar navigation with pure HTML/Tailwind. Do not hide it behind a hamburger menu on desktop.",
+    "COMPONENT OVERRIDES: When using Shadcn, override default rounded corners to `rounded-none`. Override default borders to `border-[#222631]`.",
+    "TESTING: Add `data-testid` to EVERY button, input, navigation link, and metric card. This is non-negotiable for the automated testing pipeline."
+  ]
+}
