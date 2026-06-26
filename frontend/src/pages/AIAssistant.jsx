@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { StatusPill } from "@/components/StatusDot";
 import { PaperPlaneRight, Robot, User as UserIcon, Sparkle } from "@phosphor-icons/react";
+import { toast } from "sonner";
 
 const SUGGESTIONS = [
   "Why are floods increasing in Assam?",
@@ -42,7 +43,13 @@ export default function AIAssistant() {
       setSessionId(data.session_id);
       setMsgs((m) => [...m, { role: "ai", text: data.reply }]);
     } catch (e) {
-      setMsgs((m) => [...m, { role: "ai", text: "Sorry, AI service error. Please retry." }]);
+      const detail = e?.response?.data?.detail || "";
+      const isBudget = String(detail).toLowerCase().includes("budget");
+      const msg = isBudget
+        ? "AI is temporarily unavailable — Emergent LLM Key budget exhausted. Add balance from Profile → Universal Key → Add Balance to resume."
+        : "Sorry, AI service error. Please retry.";
+      toast.error(msg);
+      setMsgs((m) => [...m, { role: "ai", text: msg }]);
     } finally { setBusy(false); }
   };
 

@@ -587,11 +587,15 @@ async def ai_briefing(user: dict = Depends(get_current_user)):
         "regional hotspot, and one citizen action.\n\n" + str(snapshot)
     )
     full = []
-    async for ev in chat.stream_message(UserMessage(text=prompt)):
-        if isinstance(ev, TextDelta):
-            full.append(ev.content)
-        elif isinstance(ev, StreamDone):
-            break
+    try:
+        async for ev in chat.stream_message(UserMessage(text=prompt)):
+            if isinstance(ev, TextDelta):
+                full.append(ev.content)
+            elif isinstance(ev, StreamDone):
+                break
+    except Exception as e:
+        logger.exception("AI briefing failed")
+        raise HTTPException(502, f"AI service error: {e}")
     return {"briefing": "".join(full), "snapshot": snapshot}
 
 # ---------- ADMIN ----------

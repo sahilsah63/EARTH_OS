@@ -49,7 +49,13 @@ export default function Dashboard() {
     api.get("/earth/india-status").then((r) => setIndia(r.data.cities || [])).catch(() => {});
     api.get("/ai/briefing")
       .then((r) => setBriefing(r.data.briefing || ""))
-      .catch(() => setBriefing("AI briefing temporarily unavailable. Try again."))
+      .catch((e) => {
+        const detail = e?.response?.data?.detail || "";
+        const budget = String(detail).toLowerCase().includes("budget");
+        setBriefing(budget
+          ? "AI briefing unavailable — Emergent LLM Key budget exhausted. Add balance from Profile → Universal Key → Add Balance to resume Claude-powered briefings."
+          : "AI briefing temporarily unavailable. Try again shortly.");
+      })
       .finally(() => setBriefingLoading(false));
   }, [loc.lat, loc.lng]);
 
