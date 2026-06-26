@@ -450,7 +450,11 @@ async def sst_grid():
             return {**p, "sst": sst}
         except Exception:
             return {**p, "sst": None}
-    results = await asyncio.gather(*[one(p) for p in points])
+    sem = asyncio.Semaphore(4)
+    async def wrapped(p):
+        async with sem:
+            return await one(p)
+    results = await asyncio.gather(*[wrapped(p) for p in points])
     return {"points": results}
 
 @api.get("/earth/forecast")
@@ -483,26 +487,34 @@ async def heatmap(metric: str = "aqi"):
         ("Bhubaneswar", 20.2961, 85.8245),
     ]
     metric = metric.lower()
+    sem = asyncio.Semaphore(5)
     async def one(c):
         name, lat, lng = c
-        try:
-            if metric == "aqi":
-                d = await fetch_json(OPEN_METEO_AQ, params={
-                    "latitude": lat, "longitude": lng,
-                    "current": "us_aqi,pm2_5", "timezone": "auto"}, timeout=10)
-                return {"name": name, "lat": lat, "lng": lng,
-                        "value": d.get("current", {}).get("us_aqi"),
-                        "extra": d.get("current", {}).get("pm2_5")}
-            else:
-                # temperature or rainfall via open-meteo
-                cur = "temperature_2m" if metric == "temperature" else "precipitation"
-                d = await fetch_json(OPEN_METEO, params={
-                    "latitude": lat, "longitude": lng,
-                    "current": cur, "timezone": "auto"}, timeout=10)
-                return {"name": name, "lat": lat, "lng": lng,
-                        "value": d.get("current", {}).get(cur)}
-        except Exception:
-            return {"name": name, "lat": lat, "lng": lng, "value": None}
+        async with sem:
+            try:
+                if metric == "aqi":
+                    d = await fetch_json(OPEN_METEO_AQ, params={
+                        "latitude": lat, "longitude": lng,
+                        "current": "us_aqi,pm2_5", "timezone": "auto"}, timeout=12)
+                    return {"name": name, "lat": lat, "lng": lng,
+                            "value": d.get("current", {}).get("us_aqi"),
+                            "extra": d.get("current", {}).get("pm2_5")}
+                elif metric == "temperature":
+                    d = await fetch_json(OPEN_METEO, params={
+                        "latitude": lat, "longitude": lng,
+                        "current": "temperature_2m", "timezone": "auto"}, timeout=12)
+                    return {"name": name, "lat": lat, "lng": lng,
+                            "value": d.get("current", {}).get("temperature_2m")}
+                else:  # rainfall — use daily sum so dry-season map isn't all zeros
+                    d = await fetch_json(OPEN_METEO, params={
+                        "latitude": lat, "longitude": lng,
+                        "daily": "precipitation_sum",
+                        "forecast_days": 1, "timezone": "auto"}, timeout=12)
+                    series = d.get("daily", {}).get("precipitation_sum") or []
+                    return {"name": name, "lat": lat, "lng": lng,
+                            "value": series[0] if series else None}
+            except Exception:
+                return {"name": name, "lat": lat, "lng": lng, "value": None}
     results = await asyncio.gather(*[one(c) for c in cities])
     return {"metric": metric, "cities": results}
 

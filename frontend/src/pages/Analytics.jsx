@@ -162,7 +162,7 @@ export default function Analytics() {
             <>
               <ForecastChart daily={forecast.daily} />
               <div className="grid grid-cols-2 md:grid-cols-3 gap-2 mt-2">
-                {forecast.daily.time?.slice(0, 7).map((t, i) => (
+                {forecast.daily.time?.slice(0, days).map((t, i) => (
                   <div key={t} className="border border-[#222631] p-2" data-testid={`forecast-day-${i}`}>
                     <div className="data-label">{new Date(t).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}</div>
                     <div className="font-mono text-lg">

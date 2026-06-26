@@ -41,7 +41,8 @@ export default function MandiWidget() {
   };
   useEffect(() => { load(); }, []); // eslint-disable-line
 
-  const sorted = [...rows].sort((a, b) => (a.modal_price ?? 0) - (b.modal_price ?? 0));
+  const filtered = rows.filter((r) => r.modal_price != null);
+  const sorted = [...filtered].sort((a, b) => a.modal_price - b.modal_price);
   const min = sorted[0];
   const max = sorted[sorted.length - 1];
   const median = sorted[Math.floor(sorted.length / 2)];

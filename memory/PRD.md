@@ -33,6 +33,13 @@ data must be real and live (no fake/demo data).
 ## 5. Implemented in v1.0 (2026-06-26)
 - Auth: register, login, /me, logout, JWT 12h cookie + Bearer.
 - Real-time data: USGS earthquakes, NASA EONET disasters (wildfires, storms, floods, volcanoes), Open-Meteo weather/AQI, World Bank indicators, NASA GIBS imagery.
+
+## 5b. Added in v1.1 (2026-06-26)
+- **Live Mandi Prices** (data.gov.in) — Agriculture module shows min/median/max modal prices, filterable by commodity/state. 13,000+ daily rows.
+- **Sea Surface Temperature** (Open-Meteo Marine / NOAA blended) — Ocean module shows 9 global ocean regions + 7-day wave-height sparkline for a selected region.
+- **Analytics page** — Interactive heatmap of 25 Indian cities for AQI / Temperature / Rainfall + 3–16d forecast chart (temp max/min + precipitation bars). Click any city to update forecast. AI insights button.
+- Concurrency safety: `asyncio.Semaphore` on Open-Meteo fan-outs → 25/25 fill rate.
+- Mandi: rows with null modal_price filtered before stats; resilient to data.gov.in NR values.
 - Pages:
   - Landing
   - Dashboard with AI Briefing (Claude), India city snapshot, emergency banner
