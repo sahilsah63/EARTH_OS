@@ -1,0 +1,57 @@
+{
+  "summary": "End-to-end backend (33 pytest) + frontend (Playwright) testing for Earth OS. 29/33 backend tests pass. All 3 AI endpoints (POST /api/ai/chat, GET /api/ai/history, GET /api/ai/briefing) FAIL with 502/500 because Emergent LLM Key has Max budget: 0 ('Budget has been exceeded! Current cost: 0.0, Max budget: 0.0' from litellm). All non-AI backend routes (auth, USGS earthquakes, NASA EONET disasters/wildfires/storms/floods/volcanoes, Open-Meteo weather/AQI, city-status, india-status, World Bank indicators, reports CRUD with AI priority triage, alerts, places, admin CRUD/role/status/audit, RBAC enforcement) work correctly with real public APIs. Frontend: landing, register, citizen dashboard with all 4 live widgets (temp/AQI/disasters/quakes), admin login + role-based sidebar (admin panel link appears), 3D Globe (CesiumJS renders canvas with 143 quakes, 5 wildfires, 9 volcanoes plotted), CrisisOS list with tabs, Citizen Reporting (submit fire report -> toast 'Report submitted. AI triaged priority.' + feed updates), Admin panel (KPIs, tabs Users/Reports/Audit/KPIs all switch), Logout all working. Only blocker is AI key budget (infrastructure config, NOT code).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "/api/ai/chat", "issue": "502 - Emergent LLM Key budget exceeded: 'Max budget: 0.0'. AI never responds.", "priority": "CRITICAL"},
+      {"endpoint": "/api/ai/briefing", "issue": "500 (not 502) because stream_message call is NOT wrapped in try/except - leaks raw ChatError. Root cause same as /ai/chat (budget exceeded).", "priority": "CRITICAL"},
+      {"endpoint": "/api/ai/history", "issue": "Returns empty (correct behavior) because /ai/chat never persisted any message due to upstream AI failure."}
+    ],
+    "minor": [
+      {"endpoint": "/api/ai/briefing", "issue": "Missing try/except around chat.stream_message — should return 502 like /ai/chat does, not 500"},
+      {"endpoint": "/api/reports (POST, no auth)", "issue": "Test in shared session returned 200 because cookie 'access_token' from previous admin login was still attached. Backend dual-auth (Bearer OR cookie) is by design — test design issue, not a bug. Behaviour is correct."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "AI Assistant page", "issue": "Clicking suggestion triggers /api/ai/chat which returns 502 (budget). UI shows console error 'Failed to load resource: status of 502'. No visible error toast for user.", "affected_selectors": ["[data-testid^='ai-suggestion-']"]},
+      {"flow": "Home dashboard AI Briefing card", "issue": "Stays stuck on 'SUMMARISING TODAY'S PLANET…' indefinitely because /api/ai/briefing returns 500 (budget). No fallback / error message rendered."}
+    ],
+    "design_issues": [
+      {"screen": "CitizenReporting form", "issues": ["data-testid naming inconsistent with rest of app: uses 'report-category', 'report-submit' (no -input/-button suffix) vs login/register which use 'login-email-input', 'login-submit-button'. Cosmetic only."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "CRITICAL: Top up / increase budget for EMERGENT_LLM_KEY — currently Max budget=0.0, every Claude call fails. Without this, AI Chat, AI Briefing, and the dashboard briefing card cannot work end-to-end.",
+    "Wrap chat.stream_message call inside /api/ai/briefing in try/except (same pattern as /api/ai/chat) and raise HTTPException(502, ...) so frontend gets a clean error instead of 500.",
+    "AI Assistant frontend: render a visible error state (toast or inline message) when /api/ai/chat returns non-200. Currently failure is silent.",
+    "Dashboard AI Briefing widget: show error fallback (e.g. 'Briefing unavailable') instead of stuck 'SUMMARISING…' on 502/500.",
+    "Optional: harmonise data-testid suffixes in CitizenReporting (report-lat-input/report-submit-button) for consistency."
+  ],
+  "critical_code_review_comments": [
+    "server.py 698 lines — borderline acceptable; consider splitting into routers (auth, earth, reports, ai, admin) before it exceeds 700.",
+    "/api/ai/briefing missing try/except around the LLM streaming call — inconsistent with /api/ai/chat and causes 500s.",
+    "JWT secret is read from env (good). bcrypt hashes use $2b$ prefix (verified manually). Cookie set with httponly=True, secure=False — secure=False is OK for preview but should be True in production over HTTPS.",
+    "CORS allow_origins defaults to '*' with allow_credentials=True — this combination is rejected by browsers; not a problem here because frontend uses Bearer token, but should set explicit origins for production.",
+    "No brute-force lockout on /api/auth/login. Playbook mentions 5-fail lockout — not implemented.",
+    "get_current_user is duplicated as path dependency AND called manually inside list_reports — fine but verbose.",
+    "All MongoDB queries correctly exclude '_id' via projections {'_id': 0}. Good.",
+    "/api/ai/stream writes to db.ai_messages inside an async generator after the response stream closes — generator may be cancelled mid-write on client disconnect, leading to inconsistent history.",
+    "EONET parsing in /earth/disasters silently swaps lat/lng when coords is nested list; logic is correct but fragile — add unit coverage."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py",
+    "/app/backend/tests/__init__.py"
+  ],
+  "success_rate": {"backend": "88% (29/33; all 4 failures rooted in single AI budget config issue)", "frontend": "95% (all UI flows work; AI features blocked by upstream budget)"},
+  "test_credentials": "Admin admin@earthos.app / EarthOS@2026 (works). Test citizen frontuser_<timestamp>@earthos.app / Test@1234 created during tests.",
+  "seed_data_creation": "Created 1 test citizen user, 1 test fire report, 1 test alert, 1 test place — all cleaned up except the citizen user(s) and one FE-submitted report.",
+  "retest_needed": true,
+  "main_agent_can_self_test": false,
+  "context_for_next_testing_agent": "Backend pytest suite lives at /app/backend/tests/backend_test.py and is parallel-safe (uses unique email per run). To retest only AI after budget fix: pytest backend/tests/backend_test.py::TestAI -v. The non-AI 29 tests are stable. Frontend testids of note: register-* (Register), login-* (Login), nav-*-link (sidebar), widget-temp/aqi/disasters/quakes (dashboard), globe-layer-earthquakes (globe), admin-tab-users/reports/audit/kpis, report-category/description/lat/lng/submit (CitizenReporting), logout-button.",
+  "rca_of_the_issue": "AI failures: emergentintegrations -> litellm raises 'BudgetExceededError: Current cost: 0.0, Max budget: 0.0' for every call. This is a server-side budget config on the Emergent LLM proxy, NOT a code bug. Reproduce: curl -X POST $URL/api/ai/chat with valid Bearer -> 502 with backend log 'Failed to start streaming completion: ... Budget has been exceeded'. Mitigation: increase budget on EMERGENT_LLM_KEY, then retest /ai/chat, /ai/briefing, /ai/history, AI Assistant UI, and Dashboard briefing card."
+}
