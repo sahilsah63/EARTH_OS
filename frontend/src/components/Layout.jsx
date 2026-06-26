@@ -4,7 +4,7 @@ import {
   Globe, Pulse, Plant, Drop, Tree, Lightning, Truck, Boat,
   Planet, ChartLineUp, ChatCircleDots, Megaphone, Bell,
   BookOpen, UsersThree, Buildings, Bank, GearSix, ShieldCheck,
-  House, SignOut, MapPin, Stack, Microscope, Robot,
+  House, SignOut, MapPin, Stack, Microscope, Robot, ChartBar,
 } from "@phosphor-icons/react";
 import { useAuth } from "@/contexts/AuthContext";
 import { StatusDot } from "@/components/StatusDot";
@@ -23,6 +23,7 @@ const NAV = [
   { to: "/app/ocean", label: "Ocean Brain", icon: Boat, id: "ocean" },
   { to: "/app/satellite", label: "Satellite Intel", icon: Planet, id: "sat" },
   { to: "/app/earth", label: "Earth Intelligence", icon: ChartLineUp, id: "earth" },
+  { to: "/app/analytics", label: "Analytics", icon: ChartBar, id: "analytics" },
   { type: "section", label: "Engage" },
   { to: "/app/report", label: "Citizen Reports", icon: Megaphone, id: "report" },
   { to: "/app/alerts", label: "Smart Alerts", icon: Bell, id: "alerts" },

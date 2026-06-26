@@ -22,6 +22,7 @@ import Admin from "@/pages/Admin";
 import Satellite from "@/pages/Satellite";
 import Module from "@/pages/Module";
 import Research from "@/pages/Research";
+import Analytics from "@/pages/Analytics";
 
 function AppRoutes() {
   return (
@@ -45,6 +46,7 @@ function AppRoutes() {
                 <Route path="settings" element={<Settings />} />
                 <Route path="satellite" element={<Satellite />} />
                 <Route path="research" element={<Research />} />
+                <Route path="analytics" element={<Analytics />} />
                 <Route path="agriculture" element={<Module slug="agriculture" />} />
                 <Route path="water" element={<Module slug="water" />} />
                 <Route path="forest" element={<Module slug="forest" />} />

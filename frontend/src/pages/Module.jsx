@@ -4,6 +4,8 @@ import { Widget, Metric } from "@/components/Widget";
 import { StatusPill } from "@/components/StatusDot";
 import { useAuth } from "@/contexts/AuthContext";
 import { Sparkle } from "@phosphor-icons/react";
+import MandiWidget from "@/components/MandiWidget";
+import SSTWidget from "@/components/SSTWidget";
 import { toast } from "sonner";
 
 const MODULE_DEFS = {
@@ -157,6 +159,9 @@ export default function Module({ slug }) {
           <pre className="whitespace-pre-wrap text-sm font-body leading-relaxed">{ai}</pre>
         </Widget>
       )}
+
+      {slug === "agriculture" && <MandiWidget />}
+      {slug === "ocean" && <SSTWidget />}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {def.sections.map((s) => (

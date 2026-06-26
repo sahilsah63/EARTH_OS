@@ -1,0 +1,50 @@
+{
+  "summary": "Iteration 2 testing of 5 new Earth OS endpoints (mandi, sst, sst-grid, heatmap, forecast) and 3 new frontend additions (MandiWidget in Agriculture, SSTWidget in Ocean, Analytics page with heatmap + forecast). 8/8 new backend pytest cases PASS. Frontend Playwright run PASS: login -> /app/agriculture mandi widget loads 10 Onion rows by default, switching to Tomato + Fetch returns 10 rows with min/modal/max + state Maharashtra-only confirmed; /app/ocean SST widget renders 9 region tiles + Bay of Bengal sparkline; /app/analytics renders 25 heatmap cells for aqi & temperature, dropdown switches days, clicking Mumbai cell updates forecast title to MUMBAI. Existing AI endpoints still blocked by Emergent LLM Key budget=0 (out of scope, ignored per request).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/earth/heatmap?metric=temperature|rainfall", "issue": "Flaky: only 11-14 of 25 cities return numeric value (rest = null) because Open-Meteo /v1/forecast is rate-limited under 25 parallel requests from a single backend IP. AQI endpoint (different host) is fine and returns 25/25. Endpoint still 200 and structure correct. Consider sequential fetches with small delay, or batch via Open-Meteo multi-lat support."},
+      {"endpoint": "/api/earth/mandi", "issue": "Intermittent 502 from data.gov.in when called with very small limit (limit=2). Retrying succeeds. data.gov.in appears to throttle/reject some short queries. Not blocking; the UI uses limit=50."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Analytics forecast cards", "issue": "Forecast day cards always render only the first 7 days (`forecast.daily.time?.slice(0, 7)`) even when user selects 10d / 14d / 16d. The chart (ForecastChart) does use the full range, but the card grid does not — inconsistent UX with the days dropdown.", "selector": "[data-testid^='forecast-day-']", "priority": "MEDIUM"},
+      {"component": "Analytics heatmap (temperature/rainfall)", "issue": "Several city cells render '—' because backend returned null for those cities (see backend minor issue above). User sees broken-looking grid for ~half the cities depending on time of day.", "selector": "[data-testid^='heatmap-cell-']", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Analytics", "issues": ["Console warning: 'In HTML, <span> cannot be a child of <option>' on Analytics page — caused by the days dropdown <option>{d}d</option> being instrumented by a dev-time wrapper that injects a <span> inside <option>. Could be eliminated by passing a static label without inline expression, e.g. <option key={d} value={d} label={`${d}d`}>{`${d}d`}</option>. Non-blocking but noisy in dev console."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_new_endpoints.py",
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/new_endpoints_results.xml"
+  ],
+  "action_items": [
+    "Make /api/earth/heatmap robust: sequence the 25 requests with asyncio.Semaphore(5) or small jitter so Open-Meteo doesn't throttle, OR fall back to batched daily endpoint. Currently ~40% of cities silently null for temperature/rainfall.",
+    "Analytics.jsx line 165: render `forecast.daily.time?.slice(0, days)` (not hard-coded 7) so the day-cards grid matches the selected days dropdown.",
+    "Analytics.jsx forecast-days <option> children: wrap as `{`${d}d`}` or use the option's `label` attribute to silence hydration warning.",
+    "Optional: cache /earth/heatmap & /earth/sst-grid for 5-10 minutes in backend (in-memory dict + TTL) to drastically cut Open-Meteo calls and improve fill rate."
+  ],
+  "critical_code_review_comments": [
+    "server.py is now 861 lines — exceeds 700-line threshold. Strongly recommend splitting routers (earth/, ai/, auth/, admin/) before further additions.",
+    "/api/earth/heatmap fires 25 concurrent httpx GETs with no concurrency limit; results in throttling. Add asyncio.Semaphore(5) inside the gather block.",
+    "/api/earth/sst-grid currently OK because Marine API is on a different host, but same pattern — protect it too.",
+    "/api/earth/mandi: when modal_price is float-parseable but data.gov.in returns 'NR' it is correctly skipped, but the whole record is silently kept with modal_price=None. Frontend sorts by `(modal_price ?? 0)` which puts these at the top of 'MIN'. Filter rows with modal_price=None before sorting in MandiWidget.jsx line 44.",
+    "DATA_GOV_IN_KEY has a hard-coded fallback in server.py:203 — fine for dev but the key is also a public sample key; should be env-only in prod.",
+    "Open-Meteo `current=precipitation` returns instantaneous mm/h (often 0 in dry season); the metric label says 'Rainfall (now)' which is honest but heatmap will look empty most of the year. Consider switching to `daily=precipitation_sum&forecast_days=1` for a more visually useful map.",
+    "Analytics.jsx: useEffect dependency uses `user` object reference — will re-fire on every render of AuthContext. Use `user?.lat, user?.lng` instead."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_new_endpoints.py"
+  ],
+  "success_rate": {"backend": "100% (8/8 new endpoint tests pass against live preview URL)", "frontend": "100% (all 3 new widgets render with live data and respond to user interactions)"},
+  "test_credentials": "Admin admin@earthos.app / EarthOS@2026 verified working.",
+  "seed_data_creation": "None for this iteration; new endpoints are all read-only.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "New endpoint regression tests live at /app/backend/tests/test_new_endpoints.py. Run with `REACT_APP_BACKEND_URL=<url> pytest backend/tests/test_new_endpoints.py -v`. Frontend testids of note: mandi-widget, mandi-commodity, mandi-state, mandi-fetch, mandi-refresh, mandi-row-<i>; sst-widget, sst-region-<slug>; nav-analytics-link, heatmap-grid, heatmap-cell-<city-slug>, analytics-metric-<id>, forecast-days, forecast-day-<i>, analytics-ai, analytics-heatmap, analytics-forecast. Heatmap fill-rate may fluctuate due to Open-Meteo throttling — retry once if temperature/rainfall has <10 numeric cells.",
+  "rca_of_the_issue": "Heatmap null cells: Open-Meteo free tier limits ~5 concurrent requests per host per source IP. The endpoint fires 25 via asyncio.gather, causing 10-14 to hit HTTP 429 / connection error → caught by the `except` in `one()` which silently returns value=None. Reproduction: curl /api/earth/heatmap?metric=temperature multiple times — null distribution varies. Fix: limit concurrency with asyncio.Semaphore(5) or call Open-Meteo with multi-coordinate query (it supports `latitude=12.97,28.61,...`)."
+}

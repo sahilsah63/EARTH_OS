@@ -197,10 +197,17 @@ USGS_URL = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/{period}.g
 EONET_URL = "https://eonet.gsfc.nasa.gov/api/v3/events"
 OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
 OPEN_METEO_AQ = "https://air-quality-api.open-meteo.com/v1/air-quality"
+OPEN_METEO_MARINE = "https://marine-api.open-meteo.com/v1/marine"
 WORLDBANK = "https://api.worldbank.org/v2"
+DATA_GOV_IN = "https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070"
+DATA_GOV_IN_KEY = os.environ.get("DATA_GOV_IN_KEY", "579b464db66ec23bdd000001cdd3946e44ce4aad7209ff7b23ac571b")
 
 async def fetch_json(url: str, params: Optional[dict] = None, timeout: int = 15) -> dict:
-    async with httpx.AsyncClient(timeout=timeout) as c:
+    headers = {
+        "User-Agent": "EarthOS/1.0 (+https://earthos.app)",
+        "Accept": "application/json",
+    }
+    async with httpx.AsyncClient(timeout=timeout, headers=headers) as c:
         r = await c.get(url, params=params)
         r.raise_for_status()
         return r.json()
@@ -346,6 +353,158 @@ async def volcanoes(limit: int = 40, days: int = 90):
     data = await fetch_json(EONET_URL, params={"category": "volcanoes", "status": "open",
                                                "limit": limit, "days": days})
     return data
+
+@api.get("/earth/mandi")
+async def mandi(state: Optional[str] = None, commodity: Optional[str] = None,
+                market: Optional[str] = None, limit: int = 80):
+    """Live mandi (agricultural market) prices from data.gov.in."""
+    params = {
+        "api-key": DATA_GOV_IN_KEY,
+        "format": "json",
+        "limit": min(max(limit, 1), 500),
+        "offset": 0,
+    }
+    if state:
+        params["filters[state]"] = state
+    if commodity:
+        params["filters[commodity]"] = commodity
+    if market:
+        params["filters[market]"] = market
+    try:
+        data = await fetch_json(DATA_GOV_IN, params=params, timeout=20)
+    except Exception as e:
+        raise HTTPException(502, f"data.gov.in error: {e}")
+    rows = data.get("records", [])
+    # Normalise
+    out = []
+    for r in rows:
+        try:
+            out.append({
+                "state": r.get("state"),
+                "district": r.get("district"),
+                "market": r.get("market"),
+                "commodity": r.get("commodity"),
+                "variety": r.get("variety"),
+                "grade": r.get("grade"),
+                "arrival_date": r.get("arrival_date"),
+                "min_price": float(r["min_price"]) if r.get("min_price") not in (None, "", "NR") else None,
+                "max_price": float(r["max_price"]) if r.get("max_price") not in (None, "", "NR") else None,
+                "modal_price": float(r["modal_price"]) if r.get("modal_price") not in (None, "", "NR") else None,
+            })
+        except Exception:
+            continue
+    return {"count": len(out), "total": data.get("total"), "updated": data.get("updated_date"),
+            "records": out}
+
+@api.get("/earth/sst")
+async def sea_surface_temperature(lat: float, lng: float, days: int = 7):
+    """Sea Surface Temperature + wave/marine data from Open-Meteo Marine API.
+    Source: NOAA + Copernicus marine reanalysis blended."""
+    params = {
+        "latitude": lat,
+        "longitude": lng,
+        "hourly": "sea_surface_temperature,wave_height,wave_period,wave_direction",
+        "daily": "wave_height_max,wave_period_max",
+        "forecast_days": max(1, min(days, 16)),
+        "timezone": "auto",
+    }
+    try:
+        data = await fetch_json(OPEN_METEO_MARINE, params=params, timeout=20)
+    except Exception as e:
+        raise HTTPException(502, f"Marine API error: {e}")
+    # Compute simple latest reading
+    hourly = data.get("hourly", {}) or {}
+    times = hourly.get("time") or []
+    ssts = hourly.get("sea_surface_temperature") or []
+    waves = hourly.get("wave_height") or []
+    now_idx = len(times) // 2 if times else 0  # approximate "current"
+    summary = {
+        "current_sst": ssts[now_idx] if ssts else None,
+        "current_wave_height": waves[now_idx] if waves else None,
+        "time": times[now_idx] if times else None,
+    }
+    return {"summary": summary, "hourly": hourly, "daily": data.get("daily", {})}
+
+@api.get("/earth/sst-grid")
+async def sst_grid():
+    """SST snapshot across notable ocean regions for heatmap."""
+    points = [
+        {"name": "Arabian Sea", "lat": 15.0, "lng": 65.0},
+        {"name": "Bay of Bengal", "lat": 15.0, "lng": 88.0},
+        {"name": "South China Sea", "lat": 15.0, "lng": 115.0},
+        {"name": "Mediterranean", "lat": 36.0, "lng": 18.0},
+        {"name": "Gulf of Mexico", "lat": 25.0, "lng": -90.0},
+        {"name": "North Atlantic", "lat": 45.0, "lng": -40.0},
+        {"name": "Equatorial Pacific", "lat": 0.0, "lng": -160.0},
+        {"name": "Southern Ocean", "lat": -55.0, "lng": 0.0},
+        {"name": "Coral Triangle", "lat": -5.0, "lng": 130.0},
+    ]
+    async def one(p):
+        try:
+            d = await fetch_json(OPEN_METEO_MARINE, params={
+                "latitude": p["lat"], "longitude": p["lng"],
+                "hourly": "sea_surface_temperature",
+                "forecast_days": 1, "timezone": "auto"}, timeout=12)
+            ssts = d.get("hourly", {}).get("sea_surface_temperature") or []
+            sst = next((v for v in ssts if v is not None), None)
+            return {**p, "sst": sst}
+        except Exception:
+            return {**p, "sst": None}
+    results = await asyncio.gather(*[one(p) for p in points])
+    return {"points": results}
+
+@api.get("/earth/forecast")
+async def forecast(lat: float, lng: float, days: int = 7):
+    """7/14-day daily forecast for charts."""
+    params = {
+        "latitude": lat, "longitude": lng,
+        "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max,uv_index_max,weather_code",
+        "timezone": "auto",
+        "forecast_days": max(1, min(days, 16)),
+    }
+    return await fetch_json(OPEN_METEO, params=params)
+
+@api.get("/earth/heatmap")
+async def heatmap(metric: str = "aqi"):
+    """Heatmap data across 25 major Indian cities for AQI / temperature / rainfall."""
+    cities = [
+        ("Delhi", 28.6139, 77.2090), ("Mumbai", 19.0760, 72.8777),
+        ("Bengaluru", 12.9716, 77.5946), ("Kolkata", 22.5726, 88.3639),
+        ("Chennai", 13.0827, 80.2707), ("Hyderabad", 17.3850, 78.4867),
+        ("Pune", 18.5204, 73.8567), ("Ahmedabad", 23.0225, 72.5714),
+        ("Jaipur", 26.9124, 75.7873), ("Lucknow", 26.8467, 80.9462),
+        ("Kanpur", 26.4499, 80.3319), ("Nagpur", 21.1458, 79.0882),
+        ("Indore", 22.7196, 75.8577), ("Bhopal", 23.2599, 77.4126),
+        ("Patna", 25.5941, 85.1376), ("Ludhiana", 30.9000, 75.8573),
+        ("Agra", 27.1767, 78.0081), ("Varanasi", 25.3176, 82.9739),
+        ("Srinagar", 34.0837, 74.7973), ("Amritsar", 31.6340, 74.8723),
+        ("Visakhapatnam", 17.6868, 83.2185), ("Surat", 21.1702, 72.8311),
+        ("Coimbatore", 11.0168, 76.9558), ("Guwahati", 26.1445, 91.7362),
+        ("Bhubaneswar", 20.2961, 85.8245),
+    ]
+    metric = metric.lower()
+    async def one(c):
+        name, lat, lng = c
+        try:
+            if metric == "aqi":
+                d = await fetch_json(OPEN_METEO_AQ, params={
+                    "latitude": lat, "longitude": lng,
+                    "current": "us_aqi,pm2_5", "timezone": "auto"}, timeout=10)
+                return {"name": name, "lat": lat, "lng": lng,
+                        "value": d.get("current", {}).get("us_aqi"),
+                        "extra": d.get("current", {}).get("pm2_5")}
+            else:
+                # temperature or rainfall via open-meteo
+                cur = "temperature_2m" if metric == "temperature" else "precipitation"
+                d = await fetch_json(OPEN_METEO, params={
+                    "latitude": lat, "longitude": lng,
+                    "current": cur, "timezone": "auto"}, timeout=10)
+                return {"name": name, "lat": lat, "lng": lng,
+                        "value": d.get("current", {}).get(cur)}
+        except Exception:
+            return {"name": name, "lat": lat, "lng": lng, "value": None}
+    results = await asyncio.gather(*[one(c) for c in cities])
+    return {"metric": metric, "cities": results}
 
 @api.get("/earth/india-status")
 async def india_status():
