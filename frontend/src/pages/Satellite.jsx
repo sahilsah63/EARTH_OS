@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { Widget } from "@/components/Widget";
 import { StatusPill } from "@/components/StatusDot";
 import { api } from "@/lib/api";
+import { Sparkle } from "@phosphor-icons/react";
+import { toast } from "sonner";
 
 // NASA GIBS provides global daily satellite tile imagery (no key needed).
 // We render before/after using two dates of TRUE_COLOR layer.
@@ -24,6 +26,8 @@ export default function Satellite() {
   const [layer, setLayer] = useState("true_color");
   const [today, setToday] = useState(ymd(Date.now() - 1 * 24 * 3600 * 1000));
   const [past, setPast] = useState(ymd(Date.now() - 30 * 24 * 3600 * 1000));
+  const [ai, setAi] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
 
   const lay = TILE_LAYERS.find((l) => l.id === layer);
 
@@ -31,6 +35,22 @@ export default function Satellite() {
   const preview = (date) => {
     const z = 3, x = 5, y = 3; // India region approx
     return gibsUrl(lay.layer, date).replace("{z}", z).replace("{x}", x).replace("{y}", y);
+  };
+
+  const runCompare = async () => {
+    setAiBusy(true); setAi("");
+    try {
+      const { data } = await api.post("/satellite/compare", {
+        layer, before: past, after: today, region: "Indian subcontinent",
+      });
+      setAi(data.analysis || "");
+    } catch (e) {
+      const detail = e?.response?.data?.detail || "";
+      const budget = String(detail).toLowerCase().includes("budget");
+      toast.error(budget
+        ? "AI unavailable — top up Emergent LLM Key budget."
+        : "Compare failed.");
+    } finally { setAiBusy(false); }
   };
 
   return (
@@ -72,10 +92,19 @@ export default function Satellite() {
         </Widget>
       </div>
 
-      <Widget title="AI DETECTION (PROVENANCE)" testid="sat-ai">
-        <p className="text-sm text-[#8B949E]">
-          AI change-detection between two GIBS frames runs on demand. Compare flood, fire, construction, mining, forest change and urban expansion using the AI Assistant by sharing the dates and layer.
-        </p>
+      <Widget title="AI DETECTION (PROVENANCE)" testid="sat-ai"
+        action={
+          <button onClick={runCompare} disabled={aiBusy} data-testid="sat-ai-compare"
+            className="bg-[#B388FF] hover:bg-purple-500 text-black px-3 py-1 font-mono uppercase tracking-widest text-xs flex items-center gap-1 disabled:opacity-50">
+            <Sparkle size={12} weight="fill" /> {aiBusy ? "ANALYSING…" : "AI compare"}
+          </button>
+        }>
+        {!ai && (
+          <p className="text-sm text-[#8B949E]">
+            AI change-detection between two GIBS frames. Compare flood, fire, construction, mining, forest change and urban expansion.
+          </p>
+        )}
+        {ai && <pre className="whitespace-pre-wrap font-body text-sm leading-relaxed" data-testid="sat-ai-output">{ai}</pre>}
       </Widget>
     </div>
   );

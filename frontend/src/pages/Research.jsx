@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Widget } from "@/components/Widget";
 import { StatusPill } from "@/components/StatusDot";
-import { Download, MagnifyingGlass, Sparkle } from "@phosphor-icons/react";
+import { Download, MagnifyingGlass, Sparkle, FilePdf } from "@phosphor-icons/react";
 import { toast } from "sonner";
 
 const QUERIES = [
@@ -54,6 +54,32 @@ export default function Research() {
     a.href = url; a.download = `earthos_${q}.csv`; a.click(); URL.revokeObjectURL(url);
   };
 
+  const pdf = () => {
+    if (!rows.length) return;
+    const win = window.open("", "_blank");
+    if (!win) return toast.error("Popup blocked");
+    const keys = Object.keys(rows[0]).slice(0, 8);
+    const cfg = QUERIES.find((x) => x.id === q);
+    win.document.write(`<!doctype html><html><head><title>Earth OS · ${cfg.label}</title>
+      <style>
+        body{font-family:'IBM Plex Mono',monospace;color:#111;padding:24px}
+        h1{font-family:'Chivo',sans-serif;text-transform:uppercase;letter-spacing:-.02em;margin:0 0 4px}
+        .meta{color:#666;font-size:11px;margin-bottom:16px}
+        table{border-collapse:collapse;width:100%;font-size:11px}
+        th,td{border:1px solid #ccc;padding:6px;text-align:left;vertical-align:top}
+        th{background:#111;color:#fff;text-transform:uppercase;font-size:9px;letter-spacing:.1em}
+        .ai{border:1px solid #ccc;padding:12px;margin:12px 0;background:#fafafa;white-space:pre-wrap}
+      </style></head><body>
+      <h1>EARTH OS · ${cfg.label}</h1>
+      <div class="meta">Generated ${new Date().toUTCString()} · ${rows.length} rows · earthos.app</div>
+      ${ai ? `<div class="ai"><strong>AI ANALYSIS</strong>\n${ai.replace(/</g, "&lt;")}</div>` : ""}
+      <table><thead><tr>${keys.map((k) => `<th>${k}</th>`).join("")}</tr></thead>
+      <tbody>${rows.slice(0, 200).map((r) => `<tr>${keys.map((k) => `<td>${typeof r[k] === "object" ? JSON.stringify(r[k]) : (r[k] ?? "")}</td>`).join("")}</tr>`).join("")}</tbody></table>
+      <script>setTimeout(()=>window.print(),300)</script>
+      </body></html>`);
+    win.document.close();
+  };
+
   const summarise = async () => {
     setAiBusy(true); setAi("");
     try {
@@ -85,6 +111,9 @@ export default function Research() {
         </button>
         <button onClick={csv} disabled={!rows.length} className="border border-[#222631] hover:bg-[#1A1D24] px-4 py-2 font-mono uppercase tracking-widest text-xs flex items-center gap-2 disabled:opacity-50" data-testid="research-csv">
           <Download size={14} /> Export CSV
+        </button>
+        <button onClick={pdf} disabled={!rows.length} className="border border-[#222631] hover:bg-[#1A1D24] px-4 py-2 font-mono uppercase tracking-widest text-xs flex items-center gap-2 disabled:opacity-50" data-testid="research-pdf">
+          <FilePdf size={14} /> Export PDF
         </button>
         <button onClick={summarise} disabled={!rows.length || aiBusy} className="bg-[#B388FF] hover:bg-purple-500 text-black px-4 py-2 font-mono uppercase tracking-widest text-xs flex items-center gap-2 disabled:opacity-50" data-testid="research-ai">
           <Sparkle size={14} weight="fill" /> {aiBusy ? "ANALYSING…" : "AI SUMMARY"}

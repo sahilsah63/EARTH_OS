@@ -23,6 +23,8 @@ import Satellite from "@/pages/Satellite";
 import Module from "@/pages/Module";
 import Research from "@/pages/Research";
 import Analytics from "@/pages/Analytics";
+import CommunityThreads from "@/pages/CommunityThreads";
+import Organization from "@/pages/Organization";
 
 function AppRoutes() {
   return (
@@ -54,8 +56,8 @@ function AppRoutes() {
                 <Route path="supply" element={<Module slug="supply" />} />
                 <Route path="ocean" element={<Module slug="ocean" />} />
                 <Route path="earth" element={<Module slug="earth" />} />
-                <Route path="community" element={<Module slug="community" />} />
-                <Route path="organization" element={<Module slug="organization" />} />
+                <Route path="community" element={<CommunityThreads />} />
+                <Route path="organization" element={<Organization />} />
                 <Route path="government" element={<Module slug="government" />} />
                 <Route
                   path="admin"

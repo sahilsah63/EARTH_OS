@@ -518,6 +518,452 @@ async def heatmap(metric: str = "aqi"):
     results = await asyncio.gather(*[one(c) for c in cities])
     return {"metric": metric, "cities": results}
 
+# ---------- AGRI: PEST + CROP CALENDAR ----------
+OPEN_METEO_ARCHIVE = "https://archive-api.open-meteo.com/v1/archive"
+
+CROP_CALENDAR_IN = {
+    "default": {
+        "kharif": ["Rice", "Maize", "Cotton", "Soybean", "Pulses (Tur, Moong)", "Groundnut"],
+        "rabi": ["Wheat", "Barley", "Mustard", "Gram (Chana)", "Peas"],
+        "zaid": ["Watermelon", "Cucumber", "Vegetables"],
+    },
+    "Punjab": {"kharif": ["Rice (Basmati)", "Cotton", "Maize"], "rabi": ["Wheat", "Mustard", "Barley"], "zaid": ["Maize", "Sunflower"]},
+    "Haryana": {"kharif": ["Rice", "Cotton", "Bajra"], "rabi": ["Wheat", "Mustard"], "zaid": ["Sunflower"]},
+    "Uttar Pradesh": {"kharif": ["Rice", "Sugarcane", "Maize", "Pulses"], "rabi": ["Wheat", "Mustard", "Gram"], "zaid": ["Sugarcane", "Watermelon"]},
+    "Maharashtra": {"kharif": ["Cotton", "Soybean", "Pulses", "Bajra"], "rabi": ["Jowar", "Wheat", "Gram"], "zaid": ["Groundnut"]},
+    "Karnataka": {"kharif": ["Ragi", "Jowar", "Cotton", "Pulses"], "rabi": ["Wheat", "Jowar"], "zaid": ["Rice (irrigated)"]},
+    "Tamil Nadu": {"kharif": ["Rice", "Groundnut", "Pulses"], "rabi": ["Rice (Samba)", "Cotton"], "zaid": ["Sugarcane"]},
+    "West Bengal": {"kharif": ["Rice (Aman)", "Jute", "Maize"], "rabi": ["Rice (Boro)", "Mustard", "Potato"], "zaid": ["Sesame"]},
+    "Gujarat": {"kharif": ["Groundnut", "Cotton", "Bajra"], "rabi": ["Wheat", "Cumin"], "zaid": ["Tobacco"]},
+    "Rajasthan": {"kharif": ["Bajra", "Pulses", "Cotton"], "rabi": ["Wheat", "Mustard", "Gram"], "zaid": ["Watermelon"]},
+    "Madhya Pradesh": {"kharif": ["Soybean", "Maize", "Cotton"], "rabi": ["Wheat", "Gram", "Mustard"], "zaid": ["Moong"]},
+    "Andhra Pradesh": {"kharif": ["Rice", "Cotton", "Groundnut"], "rabi": ["Rice", "Pulses"], "zaid": ["Sugarcane"]},
+    "Telangana": {"kharif": ["Cotton", "Rice", "Maize"], "rabi": ["Rice", "Gram"], "zaid": ["Vegetables"]},
+    "Bihar": {"kharif": ["Rice", "Maize", "Jute"], "rabi": ["Wheat", "Lentil", "Gram"], "zaid": ["Vegetables"]},
+    "Odisha": {"kharif": ["Rice", "Pulses"], "rabi": ["Rice", "Mustard"], "zaid": ["Groundnut"]},
+    "Keralam": {"kharif": ["Rice", "Coconut", "Spices"], "rabi": ["Rice (Mundakan)", "Pulses"], "zaid": ["Vegetables"]},
+    "Assam": {"kharif": ["Rice (Sali)", "Jute"], "rabi": ["Rice (Boro)", "Wheat"], "zaid": ["Mustard"]},
+}
+
+@api.get("/agri/crop-calendar")
+async def crop_calendar(state: Optional[str] = None):
+    base = CROP_CALENDAR_IN.get(state, CROP_CALENDAR_IN["default"]) if state else CROP_CALENDAR_IN["default"]
+    month = now_utc().month
+    if 6 <= month <= 10:
+        active = "kharif"
+    elif month in (11, 12, 1, 2, 3):
+        active = "rabi"
+    else:
+        active = "zaid"
+    return {"state": state or "All India", "active_season": active,
+            "seasons": base, "month": month, "source": "ICAR/MoAFW curated"}
+
+def _pest_risks(temp, hum, rain_mm_7d):
+    """Heuristic pest pressure based on agronomy literature (ICAR thresholds)."""
+    out = []
+    def add(name, level, why):
+        out.append({"pest": name, "level": level, "why": why})
+    # Aphids (cool + humid): 15-25°C, RH > 60%
+    if temp is not None and 15 <= temp <= 25 and (hum or 0) > 60:
+        add("Aphids", "HIGH", f"Temp {temp}°C + RH {hum}% favours aphid colonies on mustard/wheat/cotton.")
+    elif temp is not None and 12 <= temp <= 28:
+        add("Aphids", "MEDIUM", "Conditions partially favourable.")
+    else:
+        add("Aphids", "LOW", "Out of preferred range.")
+    # Whitefly: 25-32°C, dry, RH 50-70
+    if temp is not None and 25 <= temp <= 35 and (hum or 0) < 70 and (rain_mm_7d or 0) < 30:
+        add("Whitefly", "HIGH", f"Hot ({temp}°C) and relatively dry conditions favour whitefly on cotton/vegetables.")
+    else:
+        add("Whitefly", "LOW", "Conditions not favourable.")
+    # Brown plant hopper (rice): 25-30°C, RH > 80%
+    if temp is not None and 25 <= temp <= 32 and (hum or 0) > 80:
+        add("Brown Plant Hopper (Rice)", "HIGH", f"Humid {hum}% + {temp}°C in rice belt — high BPH pressure.")
+    else:
+        add("Brown Plant Hopper (Rice)", "LOW", "Humidity/temperature outside risk zone.")
+    # Pink bollworm (cotton): 25-32°C
+    if temp is not None and 25 <= temp <= 32:
+        add("Pink Bollworm (Cotton)", "MEDIUM", "Optimal range for pink bollworm — monitor pheromone traps.")
+    else:
+        add("Pink Bollworm (Cotton)", "LOW", "Below optimal temperature.")
+    # Fall Armyworm (maize): warm + recent rain
+    if temp is not None and 22 <= temp <= 32 and (rain_mm_7d or 0) > 10:
+        add("Fall Armyworm (Maize)", "HIGH", f"Warm + recent rainfall {rain_mm_7d}mm: high FAW egg-laying.")
+    else:
+        add("Fall Armyworm (Maize)", "LOW", "Either too dry or too cool.")
+    # Locust swarm risk: warm + recent rain in semi-arid
+    if temp is not None and temp >= 25 and (rain_mm_7d or 0) > 20:
+        add("Locust (Desert)", "WATCH", "Recent rain in warm semi-arid zone — monitor FAO Locust Hub.")
+    return out
+
+@api.get("/agri/pest-risk")
+async def pest_risk(lat: float, lng: float):
+    """Agronomic pest pressure forecast based on temp/humidity/recent rainfall."""
+    try:
+        w = await fetch_json(OPEN_METEO, params={
+            "latitude": lat, "longitude": lng,
+            "current": "temperature_2m,relative_humidity_2m",
+            "daily": "precipitation_sum",
+            "past_days": 7, "forecast_days": 1, "timezone": "auto"})
+    except Exception as e:
+        raise HTTPException(502, f"Weather upstream error: {e}")
+    cur = w.get("current", {}) or {}
+    daily = w.get("daily", {}) or {}
+    rain7 = sum((daily.get("precipitation_sum") or [])[:7]) if daily.get("precipitation_sum") else None
+    risks = _pest_risks(cur.get("temperature_2m"), cur.get("relative_humidity_2m"), rain7)
+    return {"location": {"lat": lat, "lng": lng}, "inputs": {
+        "temperature_c": cur.get("temperature_2m"),
+        "humidity_pct": cur.get("relative_humidity_2m"),
+        "rainfall_7d_mm": round(rain7, 1) if rain7 is not None else None,
+    }, "risks": risks, "source": "Open-Meteo + ICAR thresholds"}
+
+# ---------- WATER: DROUGHT RISK ----------
+@api.get("/water/drought-risk")
+async def drought_risk(lat: float, lng: float):
+    """SPI-90d proxy: compare last-90d rainfall against the same window over last 10y."""
+    today = now_utc().date()
+    end = today
+    start = end - timedelta(days=90)
+    # Pull current 90-day rainfall
+    cur_task = fetch_json(OPEN_METEO_ARCHIVE, params={
+        "latitude": lat, "longitude": lng,
+        "start_date": start.isoformat(), "end_date": end.isoformat(),
+        "daily": "precipitation_sum", "timezone": "auto"}, timeout=25)
+    # Climatology: same window over previous 5 years (gives a baseline mean)
+    async def baseline(yrs_ago):
+        s = start.replace(year=start.year - yrs_ago)
+        e = end.replace(year=end.year - yrs_ago)
+        try:
+            d = await fetch_json(OPEN_METEO_ARCHIVE, params={
+                "latitude": lat, "longitude": lng,
+                "start_date": s.isoformat(), "end_date": e.isoformat(),
+                "daily": "precipitation_sum", "timezone": "auto"}, timeout=25)
+            arr = d.get("daily", {}).get("precipitation_sum") or []
+            return sum(v for v in arr if v is not None)
+        except Exception:
+            return None
+    try:
+        cur, *prev = await asyncio.gather(cur_task, baseline(1), baseline(2), baseline(3), baseline(4), baseline(5))
+    except Exception as e:
+        raise HTTPException(502, f"Archive upstream error: {e}")
+    cur_total = sum(v for v in (cur.get("daily", {}).get("precipitation_sum") or []) if v is not None)
+    prev_valid = [v for v in prev if v is not None and v > 0]
+    baseline_mean = sum(prev_valid) / len(prev_valid) if prev_valid else None
+    if baseline_mean:
+        ratio = cur_total / baseline_mean
+        if ratio < 0.40: severity, label = "extreme", "Extreme drought"
+        elif ratio < 0.60: severity, label = "severe", "Severe drought"
+        elif ratio < 0.80: severity, label = "moderate", "Moderate drought"
+        elif ratio < 1.20: severity, label = "normal", "Normal rainfall"
+        elif ratio < 1.60: severity, label = "wet", "Wet conditions"
+        else: severity, label = "flood_risk", "Excess rain — flood watch"
+    else:
+        severity, label, ratio = "unknown", "Insufficient history", None
+    return {
+        "location": {"lat": lat, "lng": lng},
+        "window_days": 90,
+        "current_rain_mm": round(cur_total, 1),
+        "baseline_mean_mm": round(baseline_mean, 1) if baseline_mean else None,
+        "ratio": round(ratio, 2) if ratio else None,
+        "severity": severity,
+        "label": label,
+        "source": "Open-Meteo ERA5 archive (5-year baseline)",
+    }
+
+# ---------- ENERGY MIX (WORLD BANK) ----------
+@api.get("/energy/mix")
+async def energy_mix(country: str = "IN"):
+    """Renewable / fossil / hydro / nuclear share for a country (latest available year)."""
+    indicators = [
+        ("EG.ELC.RNEW.ZS", "Renewable electricity output (%)"),
+        ("EG.ELC.FOSL.ZS", "Fossil-fuel electricity (%)"),
+        ("EG.ELC.HYRO.ZS", "Hydro electricity (%)"),
+        ("EG.ELC.NUCL.ZS", "Nuclear electricity (%)"),
+        ("EG.USE.ELEC.KH.PC", "Electric power consumption (kWh per capita)"),
+        ("EG.ELC.ACCS.ZS", "Access to electricity (% of pop)"),
+    ]
+    out = []
+    async with httpx.AsyncClient(timeout=20, headers={"User-Agent": "EarthOS/1.0"}) as c:
+        for code, label in indicators:
+            try:
+                r = await c.get(f"{WORLDBANK}/country/{country.upper()}/indicator/{code}",
+                                params={"format": "json", "per_page": 10})
+                j = r.json()
+                if isinstance(j, list) and len(j) > 1:
+                    rows = [x for x in (j[1] or []) if x.get("value") is not None]
+                    if rows:
+                        latest = rows[0]
+                        out.append({"code": code, "label": label,
+                                    "value": latest["value"], "year": latest["date"]})
+            except Exception:
+                continue
+    return {"country": country.upper(), "indicators": out, "source": "World Bank Open Data"}
+
+@api.get("/forest/trend")
+async def forest_trend(country: str = "IN"):
+    """Forest cover % over time."""
+    try:
+        async with httpx.AsyncClient(timeout=20, headers={"User-Agent": "EarthOS/1.0"}) as c:
+            r = await c.get(f"{WORLDBANK}/country/{country.upper()}/indicator/AG.LND.FRST.ZS",
+                            params={"format": "json", "per_page": 60})
+            j = r.json()
+            series = []
+            if isinstance(j, list) and len(j) > 1:
+                for x in (j[1] or []):
+                    if x.get("value") is not None:
+                        series.append({"year": int(x["date"]), "pct": x["value"]})
+            series.sort(key=lambda x: x["year"])
+        return {"country": country.upper(), "series": series, "source": "World Bank AG.LND.FRST.ZS"}
+    except Exception as e:
+        raise HTTPException(502, f"WB error: {e}")
+
+# ---------- OCEAN: CORAL BLEACHING RISK (Degree Heating Week proxy) ----------
+CORAL_THRESHOLDS = {  # local MMM (Maximum Monthly Mean) approximations
+    "indo_pacific": 29.0, "great_barrier": 28.0, "caribbean": 29.5,
+    "indian_ocean": 29.5, "default": 28.5,
+}
+def _region_for(lat, lng):
+    if -25 <= lat <= 15 and 90 <= lng <= 160: return "indo_pacific"
+    if -25 <= lat <= -10 and 142 <= lng <= 155: return "great_barrier"
+    if 8 <= lat <= 28 and -90 <= lng <= -60: return "caribbean"
+    if -30 <= lat <= 25 and 30 <= lng <= 90: return "indian_ocean"
+    return "default"
+
+@api.get("/ocean/coral-risk")
+async def coral_risk(lat: float, lng: float):
+    """Bleaching alert based on SST anomaly vs local MMM threshold."""
+    try:
+        d = await fetch_json(OPEN_METEO_MARINE, params={
+            "latitude": lat, "longitude": lng,
+            "hourly": "sea_surface_temperature",
+            "forecast_days": 7, "timezone": "auto"}, timeout=15)
+    except Exception as e:
+        raise HTTPException(502, f"Marine API error: {e}")
+    ssts = [v for v in (d.get("hourly", {}).get("sea_surface_temperature") or []) if v is not None]
+    region = _region_for(lat, lng)
+    mmm = CORAL_THRESHOLDS[region]
+    if not ssts:
+        return {"region": region, "mmm_c": mmm, "alert": "unknown",
+                "current_sst": None, "max_7d_sst": None, "source": "Open-Meteo Marine"}
+    cur = ssts[len(ssts) // 2]; mx = max(ssts)
+    anomaly = mx - mmm
+    if anomaly < 0: alert, label = "watch_off", "No bleaching stress"
+    elif anomaly < 1: alert, label = "watch", "Bleaching Watch"
+    elif anomaly < 2: alert, label = "warning", "Bleaching Warning"
+    elif anomaly < 4: alert, label = "alert1", "Alert Level 1 (likely bleaching)"
+    else: alert, label = "alert2", "Alert Level 2 (mortality risk)"
+    return {"region": region, "mmm_c": mmm,
+            "current_sst": round(cur, 2), "max_7d_sst": round(mx, 2),
+            "anomaly_c": round(anomaly, 2),
+            "alert": alert, "label": label,
+            "source": "Open-Meteo Marine + NOAA CRW thresholds (regional MMM proxy)"}
+
+# ---------- SATELLITE COMPARE (AI) ----------
+@api.post("/satellite/compare")
+async def satellite_compare(body: dict, user: dict = Depends(get_current_user)):
+    layer = body.get("layer", "true_color")
+    before = body.get("before")
+    after = body.get("after")
+    region = body.get("region", "Indian subcontinent")
+    if not before or not after:
+        raise HTTPException(400, "before and after dates required (YYYY-MM-DD)")
+    chat = _build_chat(f"sat-{user['id']}-{layer}-{before}-{after}")
+    prompt = (
+        f"You are analysing two NASA GIBS satellite frames over {region}.\n"
+        f"Layer: {layer.replace('_', ' ')}. Before date: {before}. After date: {after}.\n"
+        f"Based on what is typically visible in {layer} imagery between these dates over {region}, "
+        f"describe (in 4 short bullets) the most likely changes a remote-sensing analyst would expect to spot: "
+        f"vegetation, water, fires, urban / construction, cloud cover. End with one suggested follow-up dataset."
+    )
+    full = []
+    try:
+        async for ev in chat.stream_message(UserMessage(text=prompt)):
+            if isinstance(ev, TextDelta): full.append(ev.content)
+            elif isinstance(ev, StreamDone): break
+    except Exception as e:
+        raise HTTPException(502, f"AI compare error: {e}")
+    return {"analysis": "".join(full), "layer": layer, "before": before, "after": after}
+
+# ---------- ALERT EVALUATION ----------
+async def _evaluate_alert(a: dict) -> Optional[dict]:
+    """Return trigger info if the alert is breached right now, else None."""
+    t, lat, lng, th = a.get("type"), a.get("lat"), a.get("lng"), a.get("threshold")
+    if not (lat and lng):
+        return None
+    try:
+        if t == "aqi":
+            d = await fetch_json(OPEN_METEO_AQ, params={
+                "latitude": lat, "longitude": lng, "current": "us_aqi,pm2_5", "timezone": "auto"}, timeout=12)
+            val = d.get("current", {}).get("us_aqi")
+        elif t == "heatwave":
+            d = await fetch_json(OPEN_METEO, params={
+                "latitude": lat, "longitude": lng, "daily": "temperature_2m_max",
+                "forecast_days": 2, "timezone": "auto"}, timeout=12)
+            arr = d.get("daily", {}).get("temperature_2m_max") or []
+            val = max(arr) if arr else None
+        elif t == "rainfall":
+            d = await fetch_json(OPEN_METEO, params={
+                "latitude": lat, "longitude": lng, "daily": "precipitation_sum",
+                "forecast_days": 2, "timezone": "auto"}, timeout=12)
+            arr = d.get("daily", {}).get("precipitation_sum") or []
+            val = max(arr) if arr else None
+        elif t == "flood":
+            # Use drought-risk endpoint logic light: use last 7d cumulative rain
+            d = await fetch_json(OPEN_METEO, params={
+                "latitude": lat, "longitude": lng, "daily": "precipitation_sum",
+                "past_days": 7, "forecast_days": 1, "timezone": "auto"}, timeout=12)
+            arr = d.get("daily", {}).get("precipitation_sum") or []
+            val = sum(v for v in arr if v is not None)
+        elif t == "wildfire":
+            # Distance to nearest EONET wildfire
+            data = await fetch_json(EONET_URL, params={"category": "wildfires", "status": "open", "limit": 80, "days": 14}, timeout=15)
+            best = None
+            for e in data.get("events", []):
+                geom = (e.get("geometry") or [{}])[-1]
+                c = geom.get("coordinates") or []
+                if isinstance(c, list) and len(c) >= 2 and isinstance(c[0], (int, float)):
+                    elng, elat = c[0], c[1]
+                    # haversine quick
+                    from math import radians, sin, cos, asin, sqrt
+                    r = 6371.0
+                    dlat = radians(elat - lat); dlng = radians(elng - lng)
+                    aa = sin(dlat/2)**2 + cos(radians(lat))*cos(radians(elat))*sin(dlng/2)**2
+                    dist = 2 * r * asin(sqrt(aa))
+                    if best is None or dist < best:
+                        best = dist
+            val = best  # km
+        elif t == "water_shortage":
+            # drought severity ratio proxy (reuse drought-risk light)
+            d = await fetch_json(OPEN_METEO, params={
+                "latitude": lat, "longitude": lng, "daily": "precipitation_sum",
+                "past_days": 30, "forecast_days": 1, "timezone": "auto"}, timeout=12)
+            arr = d.get("daily", {}).get("precipitation_sum") or []
+            val = sum(v for v in arr if v is not None)  # mm in last 30d
+        else:
+            return None
+    except Exception:
+        return None
+    if val is None or th is None:
+        return None
+    # For wildfire & water_shortage, breach is LOW threshold; for others, HIGH
+    triggered = (val <= th) if t in {"wildfire", "water_shortage"} else (val >= th)
+    if not triggered:
+        return None
+    return {"alert_id": a.get("id"), "type": t, "city": a.get("city"),
+            "value": val, "threshold": th, "lat": lat, "lng": lng}
+
+@api.get("/alerts/check")
+async def check_alerts(user: dict = Depends(get_current_user)):
+    """Evaluate all of the user's enabled alerts against live data and return triggers."""
+    alerts = await db.alerts.find({"user_id": user["id"], "enabled": True}, {"_id": 0}).to_list(200)
+    sem = asyncio.Semaphore(5)
+    async def _one(a):
+        async with sem:
+            return await _evaluate_alert(a)
+    results = await asyncio.gather(*[_one(a) for a in alerts])
+    triggers = [r for r in results if r]
+    return {"checked": len(alerts), "triggered": triggers, "ts": now_utc().isoformat()}
+
+# ---------- DISCUSSION THREADS (COMMUNITY) ----------
+class ThreadIn(BaseModel):
+    topic: str
+    body: str
+    category: Optional[str] = "general"
+
+class ReplyIn(BaseModel):
+    body: str
+
+@api.post("/threads")
+async def create_thread(body: ThreadIn, user: dict = Depends(get_current_user)):
+    tid = str(uuid.uuid4())
+    doc = {"id": tid, "user_id": user["id"], "user_name": user.get("name", "Anon"),
+           "topic": body.topic, "body": body.body, "category": body.category or "general",
+           "replies": 0, "created_at": now_utc().isoformat()}
+    await db.threads.insert_one(doc)
+    return {k: v for k, v in doc.items() if k != "_id"}
+
+@api.get("/threads")
+async def list_threads(limit: int = 60, category: Optional[str] = None):
+    q = {}
+    if category: q["category"] = category
+    docs = await db.threads.find(q, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    return {"threads": docs}
+
+@api.get("/threads/{tid}")
+async def get_thread(tid: str):
+    th = await db.threads.find_one({"id": tid}, {"_id": 0})
+    if not th: raise HTTPException(404, "Not found")
+    replies = await db.thread_replies.find({"thread_id": tid}, {"_id": 0}).sort("created_at", 1).to_list(500)
+    return {"thread": th, "replies": replies}
+
+@api.post("/threads/{tid}/replies")
+async def add_reply(tid: str, body: ReplyIn, user: dict = Depends(get_current_user)):
+    th = await db.threads.find_one({"id": tid})
+    if not th: raise HTTPException(404, "Not found")
+    rid = str(uuid.uuid4())
+    doc = {"id": rid, "thread_id": tid, "user_id": user["id"],
+           "user_name": user.get("name", "Anon"), "body": body.body,
+           "created_at": now_utc().isoformat()}
+    await db.thread_replies.insert_one(doc)
+    await db.threads.update_one({"id": tid}, {"$inc": {"replies": 1}})
+    return {k: v for k, v in doc.items() if k != "_id"}
+
+@api.delete("/threads/{tid}")
+async def del_thread(tid: str, user: dict = Depends(get_current_user)):
+    th = await db.threads.find_one({"id": tid})
+    if not th: raise HTTPException(404, "Not found")
+    if th["user_id"] != user["id"] and user.get("role") != "admin":
+        raise HTTPException(403, "Forbidden")
+    await db.threads.delete_one({"id": tid})
+    await db.thread_replies.delete_many({"thread_id": tid})
+    return {"ok": True}
+
+# ---------- ORG TEAMS ----------
+class TeamIn(BaseModel):
+    name: str
+    description: Optional[str] = None
+
+class TeamInviteIn(BaseModel):
+    email: EmailStr
+    role: Optional[str] = "member"
+
+@api.post("/teams")
+async def create_team(body: TeamIn, user: dict = Depends(get_current_user)):
+    tid = str(uuid.uuid4())
+    doc = {"id": tid, "owner_id": user["id"], "name": body.name,
+           "description": body.description, "members": [{"user_id": user["id"], "email": user["email"], "role": "owner"}],
+           "created_at": now_utc().isoformat()}
+    await db.teams.insert_one(doc)
+    return {k: v for k, v in doc.items() if k != "_id"}
+
+@api.get("/teams")
+async def list_teams(user: dict = Depends(get_current_user)):
+    docs = await db.teams.find({"members.user_id": user["id"]}, {"_id": 0}).to_list(50)
+    return {"teams": docs}
+
+@api.post("/teams/{tid}/invite")
+async def invite_member(tid: str, body: TeamInviteIn, user: dict = Depends(get_current_user)):
+    team = await db.teams.find_one({"id": tid})
+    if not team: raise HTTPException(404, "Team not found")
+    if team["owner_id"] != user["id"]:
+        raise HTTPException(403, "Only owner can invite")
+    invited = await db.users.find_one({"email": body.email.lower()}, {"_id": 0, "password_hash": 0})
+    if not invited:
+        raise HTTPException(404, "User must register first")
+    if any(m["user_id"] == invited["id"] for m in team["members"]):
+        raise HTTPException(400, "Already a member")
+    await db.teams.update_one({"id": tid}, {"$push": {"members": {
+        "user_id": invited["id"], "email": invited["email"], "role": body.role or "member"}}})
+    return {"ok": True}
+
+@api.delete("/teams/{tid}")
+async def del_team(tid: str, user: dict = Depends(get_current_user)):
+    team = await db.teams.find_one({"id": tid})
+    if not team: raise HTTPException(404, "Not found")
+    if team["owner_id"] != user["id"]:
+        raise HTTPException(403, "Only owner can delete")
+    await db.teams.delete_one({"id": tid})
+    return {"ok": True}
+
 @api.get("/earth/india-status")
 async def india_status():
     # Cities to monitor

@@ -6,63 +6,59 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Sparkle } from "@phosphor-icons/react";
 import MandiWidget from "@/components/MandiWidget";
 import SSTWidget from "@/components/SSTWidget";
+import PestRiskWidget from "@/components/PestRiskWidget";
+import CropCalendarWidget from "@/components/CropCalendarWidget";
+import DroughtWidget from "@/components/DroughtWidget";
+import EnergyMixWidget from "@/components/EnergyMixWidget";
+import CoralRiskWidget from "@/components/CoralRiskWidget";
+import ForestTrendWidget from "@/components/ForestTrendWidget";
 import { toast } from "sonner";
 
 const MODULE_DEFS = {
   agriculture: {
     title: "Agriculture Brain",
-    intro: "Crop, rainfall, soil and mandi signals fused with weather forecasts.",
+    intro: "Crop calendar, mandi prices, pest pressure and weather forecasts.",
     sections: [
-      { id: "crop_health", title: "Crop Health (NDVI proxy)" },
       { id: "rainfall", title: "Rainfall (7d forecast)", endpoint: (lat, lng) => `/earth/weather?lat=${lat}&lng=${lng}` },
-      { id: "pest", title: "Pest Risk" },
-      { id: "mandi", title: "Mandi Price Snapshot" },
     ],
   },
   water: {
     title: "Water OS",
-    intro: "Rivers, reservoirs, groundwater and rainfall-driven flood/drought risk.",
+    intro: "Drought / flood risk, rainfall, river hazards and citizen-reported leaks.",
     sections: [
-      { id: "rainfall", title: "Rainfall Analysis", endpoint: (lat, lng) => `/earth/weather?lat=${lat}&lng=${lng}` },
+      { id: "rainfall", title: "Rainfall Analysis (7d)", endpoint: (lat, lng) => `/earth/weather?lat=${lat}&lng=${lng}` },
       { id: "flood", title: "Flood Risk (EONET)", endpoint: () => `/earth/floods?limit=20&days=30` },
-      { id: "drought", title: "Drought Risk" },
       { id: "leaks", title: "Leakage Reports (citizen)", endpoint: () => `/reports?category=water_leakage&limit=20` },
     ],
   },
   forest: {
     title: "Forest Guardian",
-    intro: "Wildfire activity, deforestation alerts and protected-area health.",
+    intro: "Wildfire activity, deforestation alerts and protected-area trends.",
     sections: [
       { id: "fires", title: "Active Wildfires (EONET)", endpoint: () => `/earth/wildfires?limit=40&days=14` },
       { id: "treecut", title: "Tree-cutting Reports", endpoint: () => `/reports?category=tree_cutting&limit=20` },
-      { id: "globalforest", title: "Global Forest Trend" },
     ],
   },
   energy: {
     title: "Energy Brain",
-    intro: "Power generation mix, renewable share, consumption trends and outages.",
+    intro: "Country electricity mix, renewables share and consumption per capita.",
     sections: [
-      { id: "renew", title: "Renewable Share (World Bank)", endpoint: () => `/earth/global-indicators` },
-      { id: "trend", title: "Consumption Trends" },
-      { id: "outage", title: "Outage Reports" },
+      { id: "renew", title: "Global Renewable Snapshot", endpoint: () => `/earth/global-indicators` },
     ],
   },
   supply: {
     title: "Supply Twin",
-    intro: "Port activity, shipping delays, freight congestion and supply risks.",
+    intro: "Active storms disrupting shipping lanes and global supply chains.",
     sections: [
-      { id: "ports", title: "Port Activity" },
-      { id: "delays", title: "Shipping Delays" },
-      { id: "risk", title: "Supply Chain Risk" },
+      { id: "storms", title: "Storms on Shipping Lanes", endpoint: () => `/earth/storms?limit=30&days=14` },
+      { id: "ports_disasters", title: "Port-affecting Disasters (EONET)", endpoint: () => `/earth/disasters?status=open&limit=20&days=14` },
     ],
   },
   ocean: {
     title: "Ocean Brain",
-    intro: "Sea-surface temperature, storm paths, coral and fishing signals.",
+    intro: "Sea-surface temperature, coral bleaching risk and active storm paths.",
     sections: [
       { id: "storms", title: "Active Storms (EONET)", endpoint: () => `/earth/storms?limit=40&days=14` },
-      { id: "sst", title: "Sea Surface Temperature" },
-      { id: "coral", title: "Coral Health" },
     ],
   },
   earth: {
@@ -75,7 +71,7 @@ const MODULE_DEFS = {
   },
   community: {
     title: "Community",
-    intro: "Public reports, verified volunteers and discussion threads.",
+    intro: "Public reports, volunteers and discussions.",
     sections: [
       { id: "public", title: "Public Reports Feed", endpoint: () => `/reports?limit=30` },
     ],
@@ -160,8 +156,22 @@ export default function Module({ slug }) {
         </Widget>
       )}
 
-      {slug === "agriculture" && <MandiWidget />}
-      {slug === "ocean" && <SSTWidget />}
+      {slug === "agriculture" && (
+        <>
+          <MandiWidget />
+          <PestRiskWidget />
+          <CropCalendarWidget />
+        </>
+      )}
+      {slug === "water" && <DroughtWidget />}
+      {slug === "forest" && <ForestTrendWidget />}
+      {slug === "energy" && <EnergyMixWidget />}
+      {slug === "ocean" && (
+        <>
+          <SSTWidget />
+          <CoralRiskWidget />
+        </>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {def.sections.map((s) => (

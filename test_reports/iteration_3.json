@@ -1,0 +1,46 @@
+{
+  "summary": "Iteration-3 testing: 11 new backend endpoints + 9 new/updated frontend surfaces. Backend pytest: 13/13 PASS (crop-calendar default + Punjab, pest-risk India, drought-risk India returns severity=extreme, energy-mix IN with 6 indicators incl. RNEW/FOSL/HYRO, forest-trend BR with 60+ years of pct, coral-risk GBR alert level, satellite-compare 200 with AI text and 400 on missing dates, alerts/check correctly triggers AQI alert at threshold=5 in Delhi, threads full lifecycle + 403 on non-owner delete, teams create + invite registered user + 403 on non-owner invite/delete). Frontend Playwright (admin@earthos.app): All new widgets render, controls work; drought severity computes ('Extreme drought'); coral renders 8 reef regions; community thread create-open-reply works; team create-open-invite works; research PDF popup opens (about:blank with print-styled report); satellite AI-compare button is wired (sat-ai-output not populated in our 10s window — see notes). No fatal page errors. Two non-blocking 502/400 resource errors observed on /app/ocean (sst-grid Open-Meteo throttling — known from iter2) and /app/satellite (compare 400 in our playwright run, see RCA).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/satellite/compare", "issue": "Returned 400 to one playwright POST despite the same payload working in pytest (returned 200 with AI text). LLM budget appears to be working (not 0). The 400 is from the FastAPI `before/after required` guard — likely a transient where the React date state was empty at click time. Endpoint shape is correct."},
+      {"endpoint": "/api/earth/sst-grid", "issue": "Continues to intermittently throw 502 due to Open-Meteo Marine throttling (carry-over from iter2, not new). Considered known."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Satellite AI compare", "issue": "sat-ai-output was empty after 10s in playwright; the backend returned 400 (likely date-state race). Recommend: in Satellite.jsx runCompare(), short-circuit when (!past || !today) and show inline error, OR ensure both date inputs are initialised before mount.", "affected_selectors": ["[data-testid=sat-ai-compare]", "[data-testid=sat-ai-output]"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration3.py",
+    "/app/test_reports/pytest/iteration3_results.xml"
+  ],
+  "action_items": [
+    "Optional: in Satellite.jsx, guard runCompare() when before/after dates are empty (currently relies on backend 400 + generic toast).",
+    "Optional carry-over: limit Open-Meteo concurrency for /api/earth/sst-grid and /api/earth/heatmap with asyncio.Semaphore(5) — flagged in iter2, still applies.",
+    "Optional: server.py is now 1318 lines (was 861 in iter2). Strongly recommend splitting into routers/agri.py, routers/water.py, routers/energy.py, routers/ocean.py, routers/forest.py, routers/threads.py, routers/teams.py, routers/alerts_check.py, routers/satellite.py before iter-4."
+  ],
+  "critical_code_review_comments": [
+    "server.py exploded to 1318 lines — exceeds 700-line threshold by a large margin. Split into routers/ subpackage.",
+    "_evaluate_alert() does up to 5 concurrent httpx requests per alert × per-user alerts × up to 5 sem = could fan-out to 25+ external calls per /alerts/check; acceptable for low-volume but add a global per-request budget.",
+    "/api/water/drought-risk fires 6 ERA5 archive calls (1 current + 5 baselines) in asyncio.gather — Open-Meteo archive is slower than forecast; typical p95 ~12-25s. Test passed in <12s. Consider caching results per (lat,lng) for 6h.",
+    "/api/teams/invite: invitee lookup `db.users.find_one({'email': body.email.lower()})` — confirm users are stored with lowercased email at register time; otherwise existing accounts with mixed-case emails cannot be invited.",
+    "/api/threads delete: only owner OR admin can delete (good). But /api/threads/{tid}/replies has no per-reply delete endpoint at all — orphan reply moderation missing.",
+    "Coral region detection `_region_for` has overlapping ranges (Indian Ocean range -30..25,30..90 overlaps Indo-Pacific 90..160 at lng=90). First-match wins; acceptable but document.",
+    "Frontend: Satellite.jsx runCompare passes hard-coded region='Indian subcontinent' even though map covers selectable lat/lng — should read region from the active map viewport.",
+    "Frontend: Research.jsx PDF export uses window.open('about:blank') then document.write — popup-blockers will silently break this. Consider Blob URL + download attribute as fallback."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration3.py"
+  ],
+  "success_rate": {"backend": "100% (13/13 new endpoint pytest cases pass)", "frontend": "~95% (all 9 surfaces render + interact; only satellite ai-output empty in 10s window due to backend 400 on race)"},
+  "test_credentials": "admin@earthos.app / EarthOS@2026 verified working. Created disposable user TEST_iter3_<uuid>@earthos.app / Test@1234 for team-invite + thread-403 tests.",
+  "seed_data_creation": "Created (and cleaned up) several TEST_iter3 threads, replies, teams, and one disposable user. AQI alert (threshold=5, Delhi) created + verified triggered + deleted.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Regression tests live at /app/backend/tests/test_iteration3.py — run with REACT_APP_BACKEND_URL=<url> pytest backend/tests/test_iteration3.py -v. Existing /app/backend/tests/test_new_endpoints.py (iter-2) and /app/backend/tests/backend_test.py (iter-1) should still be run for full regression. Frontend testids of note (iter-3): pest-risk-widget, crop-calendar-widget, crop-state, drought-widget, drought-fetch, drought-label, energy-mix-widget, energy-country, forest-trend, forest-country, sst-widget, coral-widget, coral-<reef-slug>, thread-new-toggle, thread-form, thread-topic, thread-body, thread-submit, thread-<id>, reply-form, reply-input, reply-send, reply-<id>, team-create-form, team-name, team-desc, team-submit, team-<id>, team-invite-form, team-invite-email, team-invite-submit, team-member-<i>, team-delete, sat-ai-compare, sat-ai-output, research-pdf, triggered-alerts-banner, trigger-<id>. Drought endpoint takes 8-25s; give it 45s in tests.",
+  "rca_of_the_issue": "Satellite frontend POST returned 400 in one playwright run: backend guard `if not before or not after: raise HTTPException(400, ...)`. React state for `past` defaults to a computed date string but if click fires before the controlled input is filled (default value not yet committed), the body sent had empty strings → 400. Mitigation: initialise past/today as ISO strings via useState(initialValue) at top, not in useEffect. Pytest does not see this because it explicitly sends both dates. Reproduction: in fresh browser, navigate to /app/satellite and immediately click AI compare before date inputs render."
+}

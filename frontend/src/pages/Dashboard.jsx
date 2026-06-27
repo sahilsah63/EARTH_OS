@@ -41,12 +41,27 @@ export default function Dashboard() {
   const [briefing, setBriefing] = useState("");
   const [briefingLoading, setBriefingLoading] = useState(true);
   const [india, setIndia] = useState([]);
+  const [triggers, setTriggers] = useState([]);
 
   useEffect(() => {
     api.get(`/earth/city-status?lat=${loc.lat}&lng=${loc.lng}`).then((r) => setCity(r.data)).catch(() => {});
     api.get("/earth/earthquakes?period=all_day&min_mag=4").then((r) => setQuakes(r.data.events || [])).catch(() => {});
     api.get("/earth/disasters?status=open&limit=8&days=7").then((r) => setDisasters(r.data.events || [])).catch(() => {});
     api.get("/earth/india-status").then((r) => setIndia(r.data.cities || [])).catch(() => {});
+    api.get("/alerts/check").then((r) => {
+      const trg = r.data.triggered || [];
+      setTriggers(trg);
+      if (trg.length && "Notification" in window && Notification.permission === "granted") {
+        trg.slice(0, 3).forEach((t) => {
+          try {
+            new Notification(`Earth OS · ${t.type.toUpperCase()} alert`, {
+              body: `${t.city}: ${t.type} at ${Number(t.value).toFixed(1)} (threshold ${t.threshold})`,
+              icon: "/favicon.ico",
+            });
+          } catch {}
+        });
+      }
+    }).catch(() => {});
     api.get("/ai/briefing")
       .then((r) => setBriefing(r.data.briefing || ""))
       .catch((e) => {
@@ -87,6 +102,29 @@ export default function Dashboard() {
           )}
         </div>
       </div>
+
+      {/* Triggered alerts banner */}
+      {triggers.length > 0 && (
+        <div className="border border-[#FFAB00] bg-[#FFAB00]/10 p-3" data-testid="triggered-alerts-banner">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-2">
+              <span className="pulse-dot" style={{ background: "#FFAB00", color: "#FFAB00" }} />
+              <span className="font-mono text-sm uppercase tracking-widest">
+                {triggers.length} smart alert{triggers.length > 1 ? "s" : ""} triggered
+              </span>
+            </div>
+            <a href="/app/alerts" className="text-[#FFAB00] font-mono text-xs uppercase tracking-widest hover:underline">Manage →</a>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mt-2">
+            {triggers.slice(0, 3).map((t) => (
+              <div key={t.alert_id} className="border border-[#FFAB00]/50 p-2" data-testid={`trigger-${t.alert_id}`}>
+                <div className="font-mono text-sm">{t.type.toUpperCase()} · {t.city}</div>
+                <div className="data-label">VALUE {Number(t.value).toFixed(1)} · THRESHOLD {t.threshold}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Emergency banner */}
       {topQuake?.mag >= 6 && (
